@@ -86,6 +86,23 @@ function extractNumber(str) {
   return m ? parseInt(m[1], 10) : null;
 }
 
+// Normalise et valide un code hexadécimal (retourne '#RRGGBB' ou null)
+function normalizeHexServer(hex) {
+  if (!hex) return null;
+  hex = String(hex).replace('#', '').trim();
+  if (hex.length === 3) hex = hex.split('').map(c => c + c).join('');
+  if (/^[0-9A-Fa-f]{6}$/.test(hex)) return ('#' + hex).toUpperCase();
+  return null;
+}
+
+// Extrait un hex depuis une étiquette, ex: "Lilas (#BF84DC)" -> "#BF84DC"
+function parseHexFromLabelServer(label) {
+  if (!label) return null;
+  const m = String(label).match(/#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3})/);
+  if (!m) return null;
+  return normalizeHexServer(m[0]);
+}
+
 // Nettoyage du dossier tmp à la fermeture de l'application
 function clearTmpDir() {
   if (fs.existsSync(tmpDir)) {
@@ -194,39 +211,85 @@ app.get('/index', async (req, res) => {
       // Préparation des données pour le graphique
       let chartData = null;
       if (q && Array.isArray(q.choices)) {
-        // Détection séquence numérique logique
-        const allNumeric = q.choices.every(c => /^-?\d+(\.\d+)?$/.test(c));
-        let sortedChoices = q.choices;
+        // Supporte maintenant des choices enrichis: { label, color } ou string (mais on privilégie l'objet)
+        const choicesArr = q.choices.map(c => {
+          if (typeof c === 'string') return { label: c, color: null };
+          return { label: (c && (c.label || c.value || '')) + '', color: (c && c.color) ? normalizeHexServer(c.color) : null };
+        });
+        // Détection séquence numérique logique basée sur le label
+        const allNumeric = choicesArr.every(c => /^-?\d+(\.\d+)?$/.test(c.label));
+        let sorted = choicesArr;
         if (allNumeric) {
-          sortedChoices = q.choices.map(Number).sort((a, b) => a - b).map(String);
+          sorted = choicesArr.slice().sort((a, b) => Number(a.label) - Number(b.label));
         }
+        const labels = sorted.map(c => c.label);
+        const colors = sorted.map(c => normalizeHexServer(c.color));
         if (q.multiple) {
           // Multiple: barres
+          // Utilise une clé normalisée pour comparer labels et réponses (ignore casse/accents)
           const counts = {};
-          sortedChoices.forEach(c => counts[c] = 0);
+          const optionMap = {}; // normalizedKey -> { label, color }
+          // initialise les options déclarées
+          labels.forEach((lab, i) => {
+            const key = normalize(lab);
+            optionMap[key] = { label: lab, color: colors[i] || null };
+            counts[key] = 0;
+          });
+          // compter toutes les réponses; si une réponse n'est pas déclarée on l'ajoute
           values.forEach(v => {
             v.split(/[;,]/).map(s => s.trim()).forEach(choice => {
-              if (counts.hasOwnProperty(choice)) counts[choice]++;
+              if (!choice) return;
+              const key = normalize(choice);
+              if (!counts.hasOwnProperty(key)) {
+                // nouvelle réponse non déclarée
+                counts[key] = 0;
+                optionMap[key] = { label: choice, color: parseHexFromLabelServer(choice) || null };
+              }
+              counts[key]++;
             });
           });
+          // Prépare les labels finaux et les couleurs alignées dans l'ordre d'apparition
+          const finalKeys = Object.keys(counts);
+          const finalLabels = finalKeys.map(k => optionMap[k].label);
+          const finalColors = finalKeys.map(k => optionMap[k].color || null);
           chartData = {
             chartType: forcedChartType || (allNumeric ? 'bar-vertical' : 'bar'),
-            labels: sortedChoices,
-            data: sortedChoices.map(c => counts[c]),
+            labels: finalLabels,
+            data: finalKeys.map(k => counts[k]),
+            colors: finalColors,
             totalRespondents: values.length
           };
           type = forcedChartType ? 'multiple' : 'multiple';
         } else {
           // Single: camembert ou barres si numérique logique
+          // Utilise une clé normalisée pour comparer labels et réponses (ignore casse/accents)
           const counts = {};
-          sortedChoices.forEach(c => counts[c] = 0);
-          values.forEach(v => {
-            if (counts.hasOwnProperty(v)) counts[v]++;
+          const optionMap = {}; // normalizedKey -> { label, color }
+          // initialise les options déclarées
+          labels.forEach((lab, i) => {
+            const key = normalize(lab);
+            optionMap[key] = { label: lab, color: colors[i] || null };
+            counts[key] = 0;
           });
+          // compter réponses uniques; si une réponse n'est pas déclarée on l'ajoute
+          values.forEach(v => {
+            const val = (v || '').trim();
+            if (!val) return;
+            const key = normalize(val);
+            if (!counts.hasOwnProperty(key)) {
+              counts[key] = 0;
+              optionMap[key] = { label: val, color: parseHexFromLabelServer(val) || null };
+            }
+            counts[key]++;
+          });
+          const finalKeys = Object.keys(counts);
+          const finalLabels = finalKeys.map(k => optionMap[k].label);
+          const finalColors = finalKeys.map(k => optionMap[k].color || null);
           chartData = {
             chartType: forcedChartType || (allNumeric ? 'bar-vertical' : 'pie'),
-            labels: sortedChoices,
-            data: sortedChoices.map(c => counts[c]),
+            labels: finalLabels,
+            data: finalKeys.map(k => counts[k]),
+            colors: finalColors,
             totalRespondents: values.length
           };
           type = forcedChartType ? 'single' : (allNumeric ? 'single-bar' : 'single');

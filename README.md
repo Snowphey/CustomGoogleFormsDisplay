@@ -51,6 +51,16 @@ Le fichier JSON doit être un tableau d'objets, chaque objet représentant une q
   {
     "number": 3,
     "question": "Date de naissance"
+  },
+  {
+    "number": 4,
+    "question": "Choisissez une couleur parmi les suivantes", 
+    "choices": [
+      { "label": "Noir", "color": "#000000" },
+      { "label": "Blanc", "color": "#FFFFFF" }
+    ],
+    "multiple": false,
+    "chartType": "pie"
   }
 ]
 ```

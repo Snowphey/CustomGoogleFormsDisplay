@@ -251,6 +251,33 @@
       });
     });
     // Stocker les instances de graphiques pour mise à jour
+    // Helpers: extraire code hex depuis une étiquette (ex: "Lilas (#BF84DC)")
+    function normalizeHex(hex) {
+      if (!hex) return null;
+      hex = hex.replace('#', '').trim();
+      if (hex.length === 3) hex = hex.split('').map(c => c + c).join('');
+      if (/^[0-9A-Fa-f]{6}$/.test(hex)) return ('#' + hex).toUpperCase();
+      return null;
+    }
+    function parseHexFromLabel(label) {
+      if (!label) return null;
+      const m = label.match(/#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3})/);
+      if (!m) return null;
+      return normalizeHex(m[0]);
+    }
+    // Retourne '#000' ou '#fff' selon la luminance pour assurer un bon contraste
+    function getContrastColor(hex) {
+      const h = normalizeHex(hex);
+      if (!h) return '#000';
+      const num = parseInt(h.slice(1), 16);
+      const r = (num >> 16) & 0xFF;
+      const g = (num >> 8) & 0xFF;
+      const b = num & 0xFF;
+      // Calcul luminance perceptive
+      const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      return luminance > 0.6 ? '#222' : '#fff';
+    }
+    const defaultColors = ['#4285F4','#EA4335','#FBBC05','#34A853','#A142F4','#F44292','#00B8D9','#FF7043','#9CCC65','#FFD600','#8D6E63','#789262','#C62828','#00897B','#6D4C41','#FFB300','#7E57C2','#43A047','#F4511E','#3949AB','#C0CA33','#5C6BC0'];
     const chartInstances = [];
     chartDataList.forEach((data, idx) => {
       if (!data) return;
@@ -259,12 +286,19 @@
       const ctx = canvas.getContext('2d');
       let options = {};
       let chartType = data.chartType === 'bar-vertical' ? 'bar' : data.chartType;
+      // Prépare les couleurs pour les pie charts : on extrait un hex depuis chaque label si présent
+      // Pour les camemberts, priorité aux couleurs fournies par le serveur via data.colors
+      const pieBackgrounds = (data.chartType === 'pie') ? (
+        (data.colors && data.colors.length > 0) ? data.colors.map((c, i) => c || defaultColors[i % defaultColors.length])
+        : (data.labels || []).map((lbl, i) => {
+          const hex = parseHexFromLabel(lbl);
+          return hex || defaultColors[i % defaultColors.length];
+        })
+      ) : null;
       let datasets = [{
         label: 'Réponses',
         data: data.data,
-        backgroundColor: (data.chartType === 'pie') ? [
-          '#4285F4','#EA4335','#FBBC05','#34A853','#A142F4','#F44292','#00B8D9','#FF7043','#9CCC65','#FFD600','#8D6E63','#789262','#C62828','#00897B','#6D4C41','#FFB300','#7E57C2','#43A047','#F4511E','#3949AB','#C0CA33','#5C6BC0'
-        ] : themeColor,
+        backgroundColor: (data.chartType === 'pie') ? pieBackgrounds : themeColor,
         borderRadius: (data.chartType === 'bar' || data.chartType === 'bar-vertical') ? 6 : 0,
         borderSkipped: (data.chartType === 'bar' || data.chartType === 'bar-vertical') ? false : undefined,
         borderColor: data.chartType === 'line' ? themeColor : undefined,
@@ -382,11 +416,13 @@
                     const radius = arc.outerRadius * 0.7;
                     const x = arc.x + Math.cos(angle) * radius;
                     const y = arc.y + Math.sin(angle) * radius;
-                    ctx.font = 'bold 15px Arial';
-                    ctx.fillStyle = '#fff';
-                    ctx.textAlign = 'center';
-                    ctx.textBaseline = 'middle';
-                    ctx.fillText(percent.toFixed(1).replace('.', ',') + ' %', x, y);
+              ctx.font = 'bold 15px Arial';
+              // Choisit la couleur du texte selon la couleur de l'arc pour garder un bon contraste
+              const bgColor = Array.isArray(chart.data.datasets[0].backgroundColor) ? chart.data.datasets[0].backgroundColor[i] : chart.data.datasets[0].backgroundColor;
+              ctx.fillStyle = getContrastColor(bgColor);
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(percent.toFixed(1).replace('.', ',') + ' %', x, y);
                   }
                 });
                 ctx.restore();
